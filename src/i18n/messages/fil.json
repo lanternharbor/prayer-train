@@ -637,7 +637,7 @@
   },
   "manageSchedule": {
     "pageTitle": "I-edit ang iskedyul ng panalangin",
-    "pageSubtitle": "Baguhin kung anong mga panalangin ang kasama sa train na ito at alin (kung mayroon) ang ipagdarasal araw-araw. Ang mga nakareserbang slot ay mananatiling pareho.",
+    "pageSubtitle": "Magdagdag ng slot bawat araw, o baguhin kung anong mga panalangin ang kasama sa train na ito at alin (kung mayroon) ang ipagdarasal araw-araw. Ang mga nakareserbang slot ay mananatiling pareho.",
     "bannerOnePerOne": "1 bukas na slot ang papalitan. 1 nakareserbang slot ang mananatiling pareho.",
     "bannerOnePerMany": "1 bukas na slot ang papalitan. {claimed} nakareserbang slot ang mananatiling pareho.",
     "bannerManyPerOne": "{open} bukas na slot ang papalitan. 1 nakareserbang slot ang mananatiling pareho.",
@@ -646,7 +646,13 @@
     "submitButton": "I-rebuild ang iskedyul",
     "submitting": "Nire-rebuild…",
     "backToManage": "Bumalik sa manage",
-    "cancelLink": "Kanselahin"
+    "cancelLink": "Kanselahin",
+    "slotsPerDayHelp": "Napupuno na ba ang kalendaryo? Magdagdag ng higit pang slot sa bawat natitirang araw. Puwedeng magdagdag ng slot pero hindi magbawas, kaya walang nakareserbang panalangin ang mawawala.",
+    "slotsPerDayCurrent": "{count} (kasalukuyan)",
+    "bannerAddSlots": "Ang bawat natitirang araw ay magiging {to} slot mula sa {from}. Lahat ng slot na nasa kalendaryo na, nakareserba man o bukas, ay mananatiling pareho.",
+    "bannerAddSlotsWithRebuild": "Ang bawat natitirang araw ay magiging {to} slot din mula sa {from}.",
+    "addSlotsButton": "Magdagdag ng slot",
+    "addingSlots": "Nagdadagdag ng slot…"
   },
   "carryForwardCta": {
     "trainHeading": "Ipagpatuloy ito",

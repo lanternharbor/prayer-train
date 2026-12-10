@@ -140,14 +140,10 @@ export default async function EditTrainSchedulePage({
         </div>
       </div>
 
-      <div className="prayer-card bg-cream-50 border-cream-300 mb-6">
-        <p className="text-sm text-muted-foreground">{bannerCopy}</p>
-      </div>
-
       <EditScheduleForm
         trainId={train.id}
         slug={train.slug}
-        slotsPerDay={train.slotsPerDay}
+        currentSlotsPerDay={train.slotsPerDay}
         prayerTypes={prayerTypes}
         initialSelectedIds={initialSelectedIds}
         initialAnchorIds={train.anchorPrayerTypeIds}
@@ -162,9 +158,20 @@ export default async function EditTrainSchedulePage({
           minutesShort: dict.wizard.minutesShort,
           daysSuffix: dict.wizard.daysSuffix,
         }}
+        rebuildBanner={bannerCopy}
+        slotsStrings={{
+          label: dict.wizard.slotsLabel,
+          help: dict.manageSchedule.slotsPerDayHelp,
+          currentOption: dict.manageSchedule.slotsPerDayCurrent,
+          bannerAddSlots: dict.manageSchedule.bannerAddSlots,
+          bannerAddSlotsWithRebuild:
+            dict.manageSchedule.bannerAddSlotsWithRebuild,
+        }}
         submitStrings={{
           submitButton: dict.manageSchedule.submitButton,
           submitting: dict.manageSchedule.submitting,
+          addSlotsButton: dict.manageSchedule.addSlotsButton,
+          addingSlots: dict.manageSchedule.addingSlots,
           cancelLink: dict.manageSchedule.cancelLink,
         }}
       />

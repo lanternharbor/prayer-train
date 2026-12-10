@@ -637,7 +637,7 @@
   },
   "manageSchedule": {
     "pageTitle": "Edit prayer schedule",
-    "pageSubtitle": "Change which prayers are on this train and which (if any) get prayed every day. Already-claimed slots stay as-is.",
+    "pageSubtitle": "Add slots per day, or change which prayers are on this train and which (if any) get prayed every day. Already-claimed slots stay as-is.",
     "bannerOnePerOne": "1 open slot will be replaced. 1 already-claimed slot will stay as-is.",
     "bannerOnePerMany": "1 open slot will be replaced. {claimed} already-claimed slots will stay as-is.",
     "bannerManyPerOne": "{open} open slots will be replaced. 1 already-claimed slot will stay as-is.",
@@ -646,7 +646,13 @@
     "submitButton": "Rebuild schedule",
     "submitting": "Rebuilding…",
     "backToManage": "Back to manage",
-    "cancelLink": "Cancel"
+    "cancelLink": "Cancel",
+    "slotsPerDayHelp": "Calendar filling up? Add more slots to each remaining day. Slots can be added but not removed, so no claimed prayer is ever dropped.",
+    "slotsPerDayCurrent": "{count} (current)",
+    "bannerAddSlots": "Each remaining day will go from {from} to {to} slots. Every slot already on the calendar, claimed or open, stays exactly as it is.",
+    "bannerAddSlotsWithRebuild": "Each remaining day will also go from {from} to {to} slots.",
+    "addSlotsButton": "Add slots",
+    "addingSlots": "Adding slots…"
   },
   "carryForwardCta": {
     "trainHeading": "Carry this forward",

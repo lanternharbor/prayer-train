@@ -64,7 +64,12 @@ import {
   verifyCompletionToken,
 } from "@/lib/completion-tokens";
 import { put } from "@vercel/blob";
-import { buildSlotData, filterSlotsToOpenCells } from "@/lib/slot-generation";
+import {
+  buildAddedSlotData,
+  buildSlotData,
+  filterSlotsToOpenCells,
+  scheduleMixChanged,
+} from "@/lib/slot-generation";
 
 // ─── Create PrayerTrain ─────────────────────────────────────
 
@@ -983,12 +988,24 @@ export async function updateTrainDetails(formData: FormData) {
 // ─── Rebuild PrayerTrain Schedule (Organizer) ────────────────
 //
 // Lets the organizer change the prayer mix + daily-anchor selection
-// on a live train. Already-claimed slots are preserved (and any past
-// slots, claimed or not, since they're historical). Only OPEN slots
-// dated today-or-later are deleted; new slots covering the same date
-// range are inserted via the shared buildSlotData helper.
+// on a live train, and add slots per day when the calendar is filling
+// up. Two independent steps share one transaction:
 //
-// Why not just call this "updateSchedule"? It's specifically
+//   1. Re-deal, only when the prayer mix or daily anchors changed.
+//      OPEN slots dated today-or-later are deleted and regenerated via
+//      the shared buildSlotData helper. Claimed slots and past slots
+//      are never touched.
+//
+//   2. Grow, only when slotsPerDay increased. PrayerTrain.slotsPerDay
+//      is raised and OPEN slots are added for the new slotIndex cells
+//      on each remaining day via buildAddedSlotData. Purely additive:
+//      an organizer who only wants more capacity never sees an
+//      existing slot change.
+//
+// slotsPerDay never goes down, since removing a slotIndex could
+// orphan a claimed slot.
+//
+// Why not just call this "updateSchedule"? Step 1 is
 // destructive-then-additive on the slot table — calling it "rebuild"
 // reflects what the action actually does, which matters when an
 // organizer is staring at a confirmation dialog.
@@ -1007,6 +1024,7 @@ export async function rebuildTrainSchedule(formData: FormData) {
       organizerId: true,
       slotsPerDay: true,
       status: true,
+      anchorPrayerTypeIds: true,
     },
   });
   if (!train) throw new Error("That prayer train no longer exists.");
@@ -1019,15 +1037,25 @@ export async function rebuildTrainSchedule(formData: FormData) {
     );
   }
 
-  // Enforce anchor cardinality against the train's actual slotsPerDay
-  // here, since the schema doesn't carry slotsPerDay (it's not editable
-  // from this form). Mirrors the create-time refinement.
-  if (input.anchorPrayerTypeIds.length > train.slotsPerDay - 1) {
+  // Increase-only. Omitted means "keep the current value".
+  const currentSlotsPerDay = train.slotsPerDay;
+  const slotsPerDay = input.slotsPerDay ?? currentSlotsPerDay;
+  if (slotsPerDay < currentSlotsPerDay) {
     throw new Error(
-      `You can mark up to ${train.slotsPerDay - 1} prayer${
-        train.slotsPerDay - 1 === 1 ? "" : "s"
-      } as daily on a train with ${train.slotsPerDay} slot${
-        train.slotsPerDay === 1 ? "" : "s"
+      `This prayer train has ${currentSlotsPerDay} slots per day. Slots can be added but not removed, so no claimed prayer is ever dropped.`,
+    );
+  }
+  const growing = slotsPerDay > currentSlotsPerDay;
+
+  // Enforce anchor cardinality against the slotsPerDay the schedule
+  // will have after this submit (the schema can't, since it needs the
+  // stored value). Mirrors the create-time refinement.
+  if (input.anchorPrayerTypeIds.length > slotsPerDay - 1) {
+    throw new Error(
+      `You can mark up to ${slotsPerDay - 1} prayer${
+        slotsPerDay - 1 === 1 ? "" : "s"
+      } as daily on a train with ${slotsPerDay} slot${
+        slotsPerDay === 1 ? "" : "s"
       } per day.`,
     );
   }
@@ -1049,6 +1077,21 @@ export async function rebuildTrainSchedule(formData: FormData) {
     byId.has(id),
   );
 
+  // The schedule page pre-fills its picker with every prayer type on
+  // the train. Compare against that same set so a submit that only
+  // raised slotsPerDay doesn't reshuffle any open slot.
+  const inUse = await prisma.prayerSlot.findMany({
+    where: { trainId: train.id },
+    select: { prayerTypeId: true },
+    distinct: ["prayerTypeId"],
+  });
+  const mixChanged = scheduleMixChanged({
+    currentPrayerTypeIds: inUse.map((s) => s.prayerTypeId),
+    currentAnchorIds: train.anchorPrayerTypeIds,
+    nextPrayerTypeIds: orderedPrayerTypes.map((p) => p.id),
+    nextAnchorIds: effectiveAnchorIds,
+  });
+
   // Today, zeroed to local midnight, mirrors createPrayerTrain. Slots
   // strictly before today stay regardless of status — they're already
   // historical from the recipient's perspective.
@@ -1056,77 +1099,111 @@ export async function rebuildTrainSchedule(formData: FormData) {
   today.setHours(0, 0, 0, 0);
 
   await prisma.$transaction(async (tx) => {
-    // 1. Find OPEN slots dated today-or-later. Capture both date AND
-    //    slotIndex per row so we only regenerate the (date, slotIndex)
-    //    pairs we just deleted — any CLAIMED slot already occupying a
-    //    position on the same day stays untouched, and the unique
-    //    `(trainId, date, slotIndex)` index isn't violated when we
-    //    re-insert.
-    const openFutureSlots = await tx.prayerSlot.findMany({
-      where: {
-        trainId: train.id,
-        status: "OPEN",
-        date: { gte: today },
-      },
-      select: { date: true, slotIndex: true },
-      orderBy: [{ date: "asc" }, { slotIndex: "asc" }],
-    });
-
-    if (openFutureSlots.length === 0) {
-      // Nothing to rebuild: persist the anchor preference for future
-      // reference, but no slot churn needed.
-      await tx.prayerTrain.update({
-        where: { id: train.id },
-        data: { anchorPrayerTypeIds: effectiveAnchorIds },
-      });
-      return;
-    }
-
-    // 2. Compute the unique date range covered by the open future
-    //    slots. Deduped because each day may have multiple open slots.
-    const uniqueDays = Array.from(
-      new Map(
-        openFutureSlots.map((s) => {
-          const d = new Date(s.date);
-          d.setHours(0, 0, 0, 0);
-          return [d.toISOString(), d];
-        }),
-      ).values(),
-    ).sort((a, b) => a.getTime() - b.getTime());
-
-    // 3. Delete the open-future slots in bulk.
-    await tx.prayerSlot.deleteMany({
-      where: {
-        trainId: train.id,
-        status: "OPEN",
-        date: { gte: today },
-      },
-    });
-
-    // 4. Persist the new anchor preference on the train row.
+    // Train-level settings first. slotsPerDay only ever moves up.
     await tx.prayerTrain.update({
       where: { id: train.id },
-      data: { anchorPrayerTypeIds: effectiveAnchorIds },
+      data: {
+        anchorPrayerTypeIds: effectiveAnchorIds,
+        ...(growing ? { slotsPerDay } : {}),
+      },
     });
 
-    // 5. Build the theoretical full schedule over the affected days
-    //    via the shared helper, then filter to ONLY the cells we
-    //    just deleted. This preserves the anchor algorithm's slotIndex
-    //    semantics (anchors[i] still lands in slot i where present)
-    //    while skipping any (date, slotIndex) pairs occupied by
-    //    surviving CLAIMED slots. createMany is fine here — no race
-    //    because we're inside the transaction.
-    const fullSchedule = buildSlotData({
-      trainId: train.id,
-      days: uniqueDays,
-      slotsPerDay: train.slotsPerDay,
-      prayerTypes: orderedPrayerTypes,
-      anchorPrayerTypeIds: effectiveAnchorIds,
-    });
-    const newSlots = filterSlotsToOpenCells(fullSchedule, openFutureSlots);
+    if (mixChanged) {
+      // 1. Find OPEN slots dated today-or-later. Capture both date AND
+      //    slotIndex per row so we only regenerate the (date, slotIndex)
+      //    pairs we just deleted — any CLAIMED slot already occupying a
+      //    position on the same day stays untouched, and the unique
+      //    `(trainId, date, slotIndex)` index isn't violated when we
+      //    re-insert.
+      const openFutureSlots = await tx.prayerSlot.findMany({
+        where: {
+          trainId: train.id,
+          status: "OPEN",
+          date: { gte: today },
+        },
+        select: { date: true, slotIndex: true },
+        orderBy: [{ date: "asc" }, { slotIndex: "asc" }],
+      });
 
-    if (newSlots.length > 0) {
-      await tx.prayerSlot.createMany({ data: newSlots });
+      // Nothing open to re-deal: the anchor preference saved above is
+      // kept for the next time the schedule changes.
+      if (openFutureSlots.length > 0) {
+        // 2. Compute the unique date range covered by the open future
+        //    slots. Deduped because each day may have multiple open slots.
+        const uniqueDays = Array.from(
+          new Map(
+            openFutureSlots.map((s) => {
+              const d = new Date(s.date);
+              d.setHours(0, 0, 0, 0);
+              return [d.toISOString(), d];
+            }),
+          ).values(),
+        ).sort((a, b) => a.getTime() - b.getTime());
+
+        // 3. Delete the open-future slots in bulk.
+        await tx.prayerSlot.deleteMany({
+          where: {
+            trainId: train.id,
+            status: "OPEN",
+            date: { gte: today },
+          },
+        });
+
+        // 4. Build the theoretical full schedule over the affected days
+        //    via the shared helper, then filter to ONLY the cells we
+        //    just deleted. This preserves the anchor algorithm's
+        //    slotIndex semantics (anchors[i] still lands in slot i where
+        //    present) while skipping any (date, slotIndex) pairs
+        //    occupied by surviving CLAIMED slots. createMany is fine
+        //    here — no race because we're inside the transaction.
+        const fullSchedule = buildSlotData({
+          trainId: train.id,
+          days: uniqueDays,
+          slotsPerDay,
+          prayerTypes: orderedPrayerTypes,
+          anchorPrayerTypeIds: effectiveAnchorIds,
+        });
+        const newSlots = filterSlotsToOpenCells(fullSchedule, openFutureSlots);
+
+        if (newSlots.length > 0) {
+          await tx.prayerSlot.createMany({ data: newSlots });
+        }
+      }
+    }
+
+    if (growing) {
+      // 5. Every slot on today-or-later days, any status, read AFTER
+      //    the re-deal so repeat-avoidance sees each day's final
+      //    prayers. Its distinct dates double as the day list: reusing
+      //    the stored values (UTC midnight in production) keeps each
+      //    new row on exactly the same date as the rest of its day.
+      const futureSlots = await tx.prayerSlot.findMany({
+        where: { trainId: train.id, date: { gte: today } },
+        select: { date: true, slotIndex: true, prayerTypeId: true },
+        orderBy: [{ date: "asc" }, { slotIndex: "asc" }],
+      });
+      const remainingDays = Array.from(
+        new Map(futureSlots.map((s) => [s.date.getTime(), s.date])).values(),
+      );
+
+      // 6. Add OPEN slots for the new slotIndex cells only. The helper
+      //    skips occupied cells; skipDuplicates also makes a racing
+      //    double-submit a no-op instead of a unique-index failure.
+      const addedSlots = buildAddedSlotData({
+        trainId: train.id,
+        days: remainingDays,
+        fromSlotsPerDay: currentSlotsPerDay,
+        toSlotsPerDay: slotsPerDay,
+        prayerTypes: orderedPrayerTypes,
+        anchorPrayerTypeIds: effectiveAnchorIds,
+        existingSlots: futureSlots,
+      });
+      if (addedSlots.length > 0) {
+        await tx.prayerSlot.createMany({
+          data: addedSlots,
+          skipDuplicates: true,
+        });
+      }
     }
   });
 

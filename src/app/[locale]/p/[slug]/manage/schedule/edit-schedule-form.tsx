@@ -10,40 +10,70 @@ import {
 } from "@/components/prayer-type-picker";
 import { Loader2 } from "lucide-react";
 import type { PrayerCategory } from "@/generated/prisma/client";
+import { t as interpolate } from "@/i18n/format";
+import {
+  scheduleMixChanged,
+  slotsPerDayChoices,
+} from "@/lib/slot-generation";
 
 /**
  * Client form for `/p/<slug>/manage/schedule`. Wraps the shared
- * `PrayerTypePicker` and submits to `rebuildTrainSchedule`. Mirrors
- * the create-wizard's anchor handling: unselecting a prayer also
- * drops its anchor; the anchor list is trimmed when slotsPerDay
- * decreases (here `slotsPerDay` is immutable, so trimming on mount
- * is enough).
+ * `PrayerTypePicker` plus a slots-per-day selector and submits to
+ * `rebuildTrainSchedule`.
+ *
+ * Slots per day can only grow from the train's current value, so a
+ * claimed slot is never orphaned. Anchor handling mirrors the create
+ * wizard: unselecting a prayer also drops its anchor, and the anchor
+ * list is trimmed when the selected slots per day comes back down.
+ *
+ * The banner and button label follow what the server will do: a
+ * submit that only raises slots per day is purely additive ("Add
+ * slots"); changing the prayers or daily picks re-deals open slots
+ * ("Rebuild schedule"). `scheduleMixChanged` is the same check the
+ * action runs.
  */
 export function EditScheduleForm({
   trainId,
   slug,
-  slotsPerDay,
+  currentSlotsPerDay,
   prayerTypes,
   initialSelectedIds,
   initialAnchorIds,
   prayerCategoryLabels,
   pickerStrings,
+  rebuildBanner,
+  slotsStrings,
   submitStrings,
 }: {
   trainId: string;
   slug: string;
-  slotsPerDay: number;
+  currentSlotsPerDay: number;
   prayerTypes: readonly PrayerTypeCard[];
   initialSelectedIds: readonly string[];
   initialAnchorIds: readonly string[];
   prayerCategoryLabels: Record<PrayerCategory, string>;
   pickerStrings: PrayerTypePickerStrings;
+  /** Server-pluralized "N open slots will be replaced…" copy. */
+  rebuildBanner: string;
+  slotsStrings: {
+    label: string;
+    help: string;
+    /** "{count} (current)" */
+    currentOption: string;
+    /** {from}/{to} template, shown when the submit only adds slots. */
+    bannerAddSlots: string;
+    /** {from}/{to} template, shown under the re-deal banner. */
+    bannerAddSlotsWithRebuild: string;
+  };
   submitStrings: {
     submitButton: string;
     submitting: string;
+    addSlotsButton: string;
+    addingSlots: string;
     cancelLink: string;
   };
 }) {
+  const [slotsPerDay, setSlotsPerDay] = useState(currentSlotsPerDay);
   const maxAnchors = Math.max(0, slotsPerDay - 1);
   const [selectedIds, setSelectedIds] = useState<string[]>(
     [...initialSelectedIds],
@@ -58,9 +88,25 @@ export function EditScheduleForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // slotsPerDay is immutable on this page (prop from server), so the
-  // initial useState clamp is sufficient — no useEffect needed to
-  // re-trim after mount.
+  const choices = slotsPerDayChoices(currentSlotsPerDay);
+  const growing = slotsPerDay > currentSlotsPerDay;
+  const mixChanged = scheduleMixChanged({
+    currentPrayerTypeIds: initialSelectedIds,
+    currentAnchorIds: initialAnchorIds,
+    nextPrayerTypeIds: selectedIds,
+    nextAnchorIds: anchorIds,
+  });
+  const addOnly = growing && !mixChanged;
+
+  // Same pattern as the wizard's updateSlotsPerDay: trim anchors in
+  // the handler (not a useEffect) when the cap comes back down.
+  const updateSlotsPerDay = (next: number) => {
+    setSlotsPerDay(next);
+    const newMax = Math.max(0, next - 1);
+    setAnchorIds((anchors) =>
+      anchors.length > newMax ? anchors.slice(0, newMax) : anchors,
+    );
+  };
 
   const toggleSelected = (id: string) => {
     setSelectedIds((prev) => {
@@ -85,6 +131,7 @@ export function EditScheduleForm({
     setError(null);
     setSubmitting(true);
     formData.set("trainId", trainId);
+    formData.set("slotsPerDay", String(slotsPerDay));
     formData.set("prayerTypeIds", selectedIds.join(","));
     formData.set("anchorPrayerTypeIds", anchorIds.join(","));
     try {
@@ -99,8 +146,28 @@ export function EditScheduleForm({
     }
   };
 
+  const growthCopy = {
+    from: currentSlotsPerDay,
+    to: slotsPerDay,
+  };
+
   return (
     <form action={handleSubmit} className="space-y-5">
+      <div className="prayer-card bg-cream-50 border-cream-300 space-y-2">
+        {addOnly ? (
+          <p className="text-sm text-muted-foreground">
+            {interpolate(slotsStrings.bannerAddSlots, growthCopy)}
+          </p>
+        ) : (
+          <p className="text-sm text-muted-foreground">{rebuildBanner}</p>
+        )}
+        {growing && mixChanged ? (
+          <p className="text-sm text-muted-foreground">
+            {interpolate(slotsStrings.bannerAddSlotsWithRebuild, growthCopy)}
+          </p>
+        ) : null}
+      </div>
+
       {error && (
         <p
           role="alert"
@@ -109,6 +176,41 @@ export function EditScheduleForm({
           {error}
         </p>
       )}
+
+      <div>
+        <p
+          id="slots-per-day-label"
+          className="block text-sm font-medium text-navy-700 mb-2"
+        >
+          {slotsStrings.label}
+        </p>
+        <div
+          role="group"
+          aria-labelledby="slots-per-day-label"
+          className="flex flex-wrap gap-3"
+        >
+          {choices.map((n) => (
+            <button
+              key={n}
+              type="button"
+              aria-pressed={slotsPerDay === n}
+              onClick={() => updateSlotsPerDay(n)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
+                slotsPerDay === n
+                  ? "bg-navy-600 text-white border-navy-600"
+                  : "bg-cream-50 text-navy-700 border-border hover:border-navy-300"
+              }`}
+            >
+              {n === currentSlotsPerDay
+                ? interpolate(slotsStrings.currentOption, { count: n })
+                : n}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground mt-2">
+          {slotsStrings.help}
+        </p>
+      </div>
 
       <PrayerTypePicker
         prayerTypes={prayerTypes}
@@ -136,8 +238,10 @@ export function EditScheduleForm({
           {submitting ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              {submitStrings.submitting}
+              {addOnly ? submitStrings.addingSlots : submitStrings.submitting}
             </>
+          ) : addOnly ? (
+            submitStrings.addSlotsButton
           ) : (
             submitStrings.submitButton
           )}

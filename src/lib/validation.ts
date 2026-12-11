@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SituationCategory } from "@/generated/prisma/client";
+import { MAX_SLOTS_PER_DAY } from "@/lib/slot-generation";
 
 /**
  * Shared input validation schemas for server actions.
@@ -133,7 +134,12 @@ export const createTrainSchema = z
     // pray. Generous cap because some traditional prayers are long.
     customPrayerText: optionalTrimmed(4000),
     durationDays: z.coerce.number().int().min(1).max(365).default(30),
-    slotsPerDay: z.coerce.number().int().min(1).max(24).default(3),
+    slotsPerDay: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_SLOTS_PER_DAY)
+      .default(3),
     isPublic: formBoolean(),
     // Show the full recipient name on public surfaces. When false,
     // public surfaces (browse card, individual train page H1, OG meta)
@@ -213,13 +219,22 @@ export type CreateTrainInput = z.infer<typeof createTrainSchema>;
 // ─── Rebuild Train Schedule ──────────────────────────────────
 //
 // Used by the organizer-only `rebuildTrainSchedule` action on the
-// /p/<slug>/manage/schedule page. Same cardinality + subset rules as
-// the create schema; durationDays + slotsPerDay are NOT editable
-// (those would invalidate already-claimed slots).
+// /p/<slug>/manage/schedule page. Same subset rule as the create
+// schema. durationDays is NOT editable. slotsPerDay may only grow:
+// the "not below the current value" check and the anchor cardinality
+// check (anchors <= slotsPerDay - 1) both need the train's stored
+// value, so they live in the action, not here.
 
 export const rebuildScheduleSchema = z
   .object({
     trainId: trimmedString(1, 60),
+    // Omitted = keep the train's current value.
+    slotsPerDay: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_SLOTS_PER_DAY)
+      .optional(),
     prayerTypeIds: z
       .string()
       .max(2000)

@@ -637,7 +637,7 @@
   },
   "manageSchedule": {
     "pageTitle": "Edytuj harmonogram modlitwy",
-    "pageSubtitle": "Zmień, które modlitwy są w tym trainie i które (jeśli jakieś) są odmawiane codziennie. Zarezerwowane miejsca pozostają bez zmian.",
+    "pageSubtitle": "Dodaj miejsca na dzień albo zmień, które modlitwy są w tym trainie i które (jeśli jakieś) są odmawiane codziennie. Zarezerwowane miejsca pozostają bez zmian.",
     "bannerOnePerOne": "1 wolne miejsce zostanie zastąpione. 1 zarezerwowane miejsce pozostanie bez zmian.",
     "bannerOnePerMany": "1 wolne miejsce zostanie zastąpione. {claimed} zarezerwowanych miejsc pozostanie bez zmian.",
     "bannerManyPerOne": "{open} wolnych miejsc zostanie zastąpionych. 1 zarezerwowane miejsce pozostanie bez zmian.",
@@ -646,7 +646,13 @@
     "submitButton": "Odbuduj harmonogram",
     "submitting": "Odbudowuję…",
     "backToManage": "Wróć do zarządzania",
-    "cancelLink": "Anuluj"
+    "cancelLink": "Anuluj",
+    "slotsPerDayHelp": "Kalendarz się zapełnia? Dodaj więcej miejsc do każdego pozostałego dnia. Miejsca można dodawać, ale nie usuwać, więc żadna zarezerwowana modlitwa nie przepadnie.",
+    "slotsPerDayCurrent": "{count} (obecnie)",
+    "bannerAddSlots": "Liczba miejsc w każdym pozostałym dniu wzrośnie z {from} do {to}. Wszystkie miejsca, które już są w kalendarzu, zarezerwowane i wolne, pozostaną bez zmian.",
+    "bannerAddSlotsWithRebuild": "Dodatkowo liczba miejsc w każdym pozostałym dniu wzrośnie z {from} do {to}.",
+    "addSlotsButton": "Dodaj miejsca",
+    "addingSlots": "Dodaję miejsca…"
   },
   "carryForwardCta": {
     "trainHeading": "Nieś to dalej",

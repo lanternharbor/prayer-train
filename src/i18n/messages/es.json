@@ -637,7 +637,7 @@
   },
   "manageSchedule": {
     "pageTitle": "Editar el calendario de oración",
-    "pageSubtitle": "Cambia qué oraciones forman parte de este train y cuál (si alguna) se reza cada día. Los espacios ya reservados se conservan.",
+    "pageSubtitle": "Agrega espacios por día, o cambia qué oraciones forman parte de este train y cuál (si alguna) se reza cada día. Los espacios ya reservados se conservan.",
     "bannerOnePerOne": "1 espacio abierto será reemplazado. 1 espacio ya reservado se conservará.",
     "bannerOnePerMany": "1 espacio abierto será reemplazado. {claimed} espacios ya reservados se conservarán.",
     "bannerManyPerOne": "{open} espacios abiertos serán reemplazados. 1 espacio ya reservado se conservará.",
@@ -646,7 +646,13 @@
     "submitButton": "Reconstruir el calendario",
     "submitting": "Reconstruyendo…",
     "backToManage": "Volver a gestionar",
-    "cancelLink": "Cancelar"
+    "cancelLink": "Cancelar",
+    "slotsPerDayHelp": "¿Se está llenando el calendario? Agrega más espacios a cada día que queda. Los espacios se pueden agregar pero no quitar, así ninguna oración reservada se pierde.",
+    "slotsPerDayCurrent": "{count} (actual)",
+    "bannerAddSlots": "Cada día que queda pasará de {from} a {to} espacios. Todos los espacios que ya están en el calendario, reservados o abiertos, se quedan exactamente igual.",
+    "bannerAddSlotsWithRebuild": "Además, cada día que queda pasará de {from} a {to} espacios.",
+    "addSlotsButton": "Agregar espacios",
+    "addingSlots": "Agregando espacios…"
   },
   "carryForwardCta": {
     "trainHeading": "Lleva esto adelante",

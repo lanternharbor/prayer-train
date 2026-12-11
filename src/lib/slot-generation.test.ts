@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildSlotData, type SlotPrayerType } from "./slot-generation";
+import {
+  buildAddedSlotData,
+  buildSlotData,
+  MAX_SLOTS_PER_DAY,
+  scheduleMixChanged,
+  slotsPerDayChoices,
+  type SlotPrayerType,
+} from "./slot-generation";
 
 /**
  * Anchor-algorithm coverage. Trains run real volunteers' calendars, so
@@ -304,5 +311,365 @@ describe("buildSlotData", () => {
         .sort();
       expect(indexes).toEqual([0, 1, 2]);
     });
+  });
+});
+
+// ─── slotsPerDay increase on a live train ─────────────────────
+
+/** Days stored at UTC midnight, the way production writes them. */
+const utcDay = (n: number) => new Date(Date.UTC(2026, 11, n));
+
+/** Existing slots for `dayList`, built by the create-time algorithm. */
+const existingFor = (
+  dayList: Date[],
+  slotsPerDay: number,
+  ids: string[],
+  anchorIds: string[] = [],
+) =>
+  buildSlotData({
+    trainId: "t1",
+    days: dayList,
+    slotsPerDay,
+    prayerTypes: ids.map(pt),
+    anchorPrayerTypeIds: anchorIds,
+  });
+
+describe("slotsPerDayChoices", () => {
+  it("starts at the current value and only offers larger steps", () => {
+    expect(slotsPerDayChoices(3)).toEqual([3, 4, 5, 6, 8, 10, 12, 24]);
+    expect(slotsPerDayChoices(1)).toEqual([1, 2, 3, 4, 5, 6, 8, 10, 12, 24]);
+  });
+
+  it("keeps an off-ladder current value as the first choice", () => {
+    expect(slotsPerDayChoices(7)).toEqual([7, 8, 10, 12, 24]);
+  });
+
+  it("offers nothing above the validation max", () => {
+    expect(slotsPerDayChoices(MAX_SLOTS_PER_DAY)).toEqual([MAX_SLOTS_PER_DAY]);
+  });
+});
+
+describe("scheduleMixChanged", () => {
+  const base = {
+    currentPrayerTypeIds: ["a", "b", "c"],
+    currentAnchorIds: ["a"],
+  };
+
+  it("is false when the selection and anchors are unchanged", () => {
+    expect(
+      scheduleMixChanged({
+        ...base,
+        nextPrayerTypeIds: ["a", "b", "c"],
+        nextAnchorIds: ["a"],
+      }),
+    ).toBe(false);
+  });
+
+  it("ignores pick order for the prayer selection", () => {
+    expect(
+      scheduleMixChanged({
+        ...base,
+        nextPrayerTypeIds: ["c", "a", "b"],
+        nextAnchorIds: ["a"],
+      }),
+    ).toBe(false);
+  });
+
+  it("is true when a prayer is added or removed", () => {
+    expect(
+      scheduleMixChanged({
+        ...base,
+        nextPrayerTypeIds: ["a", "b", "c", "d"],
+        nextAnchorIds: ["a"],
+      }),
+    ).toBe(true);
+    expect(
+      scheduleMixChanged({
+        ...base,
+        nextPrayerTypeIds: ["a", "b"],
+        nextAnchorIds: ["a"],
+      }),
+    ).toBe(true);
+    expect(
+      scheduleMixChanged({
+        ...base,
+        nextPrayerTypeIds: ["a", "b", "d"],
+        nextAnchorIds: ["a"],
+      }),
+    ).toBe(true);
+  });
+
+  it("is true when anchors change, including their order", () => {
+    expect(
+      scheduleMixChanged({
+        ...base,
+        nextPrayerTypeIds: ["a", "b", "c"],
+        nextAnchorIds: ["a", "b"],
+      }),
+    ).toBe(true);
+    expect(
+      scheduleMixChanged({
+        currentPrayerTypeIds: ["a", "b", "c"],
+        currentAnchorIds: ["a", "b"],
+        nextPrayerTypeIds: ["a", "b", "c"],
+        nextAnchorIds: ["b", "a"],
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("buildAddedSlotData", () => {
+  it("adds only the new slotIndex cells, on every given day", () => {
+    const dayList = [utcDay(10), utcDay(11), utcDay(12)];
+    const ids = ["a", "b", "c", "d", "e"];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 5,
+      prayerTypes: ids.map(pt),
+      anchorPrayerTypeIds: [],
+      existingSlots: existingFor(dayList, 3, ids),
+    });
+    expect(added).toHaveLength(6);
+    expect(added.every((s) => s.slotIndex === 3 || s.slotIndex === 4)).toBe(true);
+    expect(added.every((s) => s.trainId === "t1")).toBe(true);
+  });
+
+  it("reuses the exact stored day dates (UTC midnight), not local midnight", () => {
+    const dayList = [utcDay(10), utcDay(11)];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 4,
+      prayerTypes: [pt("a"), pt("b"), pt("c"), pt("d")],
+      anchorPrayerTypeIds: [],
+      existingSlots: existingFor(dayList, 3, ["a", "b", "c", "d"]),
+    });
+    expect(added.map((s) => s.date.toISOString())).toEqual([
+      "2026-12-10T00:00:00.000Z",
+      "2026-12-11T00:00:00.000Z",
+    ]);
+    // Same Date instances the caller passed in.
+    expect(added[0].date).toBe(dayList[0]);
+  });
+
+  it("avoids repeating a prayer already on that day when it can", () => {
+    // 3 → 5 with five rotators: the original 3 + the 2 new cells
+    // can always be five distinct prayers.
+    const dayList = [utcDay(10), utcDay(11), utcDay(12), utcDay(13)];
+    const ids = ["a", "b", "c", "d", "e"];
+    const existing = existingFor(dayList, 3, ids);
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 5,
+      prayerTypes: ids.map(pt),
+      anchorPrayerTypeIds: [],
+      existingSlots: existing,
+    });
+    const grouped = slotIdsByDay([...existing, ...added]);
+    for (const dayIds of grouped) {
+      expect(new Set(dayIds).size).toBe(5);
+    }
+    // Day 1 existing is a, b, c so the new cells are d, e.
+    expect(grouped[0]).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("repeats only when every rotator is already on the day", () => {
+    const dayList = [utcDay(10)];
+    const ids = ["a", "b", "c"];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 5,
+      prayerTypes: ids.map(pt),
+      anchorPrayerTypeIds: [],
+      existingSlots: existingFor(dayList, 3, ids),
+    });
+    expect(added).toHaveLength(2);
+    // Unavoidable repeats still rotate rather than stacking one prayer.
+    expect(added.map((s) => s.prayerTypeId)).toEqual(["a", "b"]);
+  });
+
+  it("never puts an anchor in a new rotating cell", () => {
+    const dayList = [utcDay(10), utcDay(11), utcDay(12)];
+    const ids = ["rosary", "mercy", "litany", "memorare"];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 5,
+      prayerTypes: ids.map(pt),
+      anchorPrayerTypeIds: ["rosary"],
+      existingSlots: existingFor(dayList, 3, ids, ["rosary"]),
+    });
+    expect(added.some((s) => s.prayerTypeId === "rosary")).toBe(false);
+  });
+
+  it("places a new anchor in its own slotIndex when anchors grow with the count", () => {
+    // Organizer goes 3 → 5 and marks four daily prayers in the same
+    // submit. The re-deal already put anchors a, b, c in slots 0..2;
+    // slot 3 belongs to anchors[3] and slot 4 is the lone rotator.
+    const dayList = [utcDay(10)];
+    const ids = ["a", "b", "c", "d", "e"];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 5,
+      prayerTypes: ids.map(pt),
+      anchorPrayerTypeIds: ["a", "b", "c", "d"],
+      existingSlots: existingFor(dayList, 3, ids, ["a", "b", "c"]),
+    });
+    expect(added.map((s) => [s.slotIndex, s.prayerTypeId])).toEqual([
+      [3, "d"],
+      [4, "e"],
+    ]);
+  });
+
+  it("puts a missing daily prayer back in the first grown cell", () => {
+    // Shape of a real train going 5 → 10: one anchor plus eight
+    // rotators. An earlier rebuild kept claimed slots in place, so on
+    // Dec 11 slots 0..4 are five claimed rotators and the anchor is
+    // gone. Dec 12 has the normal layout with the anchor in slot 0.
+    const rotatorIds = ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"];
+    const ids = ["anchor", ...rotatorIds];
+    const dayList = [utcDay(11), utcDay(12)];
+    const existing = [
+      ...rotatorIds.slice(0, 5).map((id, slotIndex) => ({
+        trainId: "t1",
+        date: utcDay(11),
+        slotIndex,
+        prayerTypeId: id,
+      })),
+      ...existingFor([utcDay(12)], 5, ids, ["anchor"]),
+    ];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 5,
+      toSlotsPerDay: 10,
+      prayerTypes: ids.map(pt),
+      anchorPrayerTypeIds: ["anchor"],
+      existingSlots: existing,
+    });
+
+    const dec11 = added.filter((s) => s.date === dayList[0]);
+    expect(dec11[0]).toMatchObject({ slotIndex: 5, prayerTypeId: "anchor" });
+
+    const newCount = 10;
+    const minRepeats = Math.max(0, newCount - ids.length);
+    for (const dayIds of slotIdsByDay([...existing, ...added])) {
+      expect(dayIds).toHaveLength(newCount);
+      // The anchor is on every day exactly once.
+      expect(dayIds.filter((id) => id === "anchor")).toHaveLength(1);
+      // Only the unavoidable repeats: 10 cells, 9 distinct prayers.
+      expect(dayIds.length - new Set(dayIds).size).toBeLessThanOrEqual(minRepeats);
+    }
+  });
+
+  it("keeps a missing anchor in its own slotIndex when that cell is new", () => {
+    // Anchors a..d, growing 3 → 5. Slot 0 on this day holds a claimed
+    // rotator, so a is missing and d's home (slot 3) is new. d stays
+    // home so its novena runs line up; a takes the next new cell.
+    const dayList = [utcDay(10)];
+    const existing = [
+      { date: utcDay(10), slotIndex: 0, prayerTypeId: "x" },
+      { date: utcDay(10), slotIndex: 1, prayerTypeId: "b" },
+      { date: utcDay(10), slotIndex: 2, prayerTypeId: "c" },
+    ];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 5,
+      prayerTypes: ["a", "b", "c", "d", "x"].map(pt),
+      anchorPrayerTypeIds: ["a", "b", "c", "d"],
+      existingSlots: existing,
+    });
+    expect(added.map((s) => [s.slotIndex, s.prayerTypeId])).toEqual([
+      [3, "d"],
+      [4, "a"],
+    ]);
+  });
+
+  it("skips cells that are already occupied instead of colliding", () => {
+    // A day bumped by hand earlier already has slotIndex 3.
+    const dayList = [utcDay(10)];
+    const existing = [
+      ...existingFor(dayList, 3, ["a", "b", "c", "d", "e"]),
+      { trainId: "t1", date: utcDay(10), slotIndex: 3, prayerTypeId: "d" },
+    ];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 5,
+      prayerTypes: ["a", "b", "c", "d", "e"].map(pt),
+      anchorPrayerTypeIds: [],
+      existingSlots: existing,
+    });
+    expect(added.map((s) => [s.slotIndex, s.prayerTypeId])).toEqual([[4, "e"]]);
+  });
+
+  it("matches days by timestamp even when existing Date objects are distinct instances", () => {
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: [utcDay(10)],
+      fromSlotsPerDay: 1,
+      toSlotsPerDay: 2,
+      prayerTypes: [pt("a"), pt("b")],
+      anchorPrayerTypeIds: [],
+      existingSlots: [{ date: utcDay(10), slotIndex: 0, prayerTypeId: "a" }],
+    });
+    expect(added.map((s) => s.prayerTypeId)).toEqual(["b"]);
+  });
+
+  it("returns nothing when the count doesn't grow or there are no prayers", () => {
+    const common = {
+      trainId: "t1",
+      days: [utcDay(10)],
+      anchorPrayerTypeIds: [],
+      existingSlots: [],
+    };
+    expect(
+      buildAddedSlotData({
+        ...common,
+        fromSlotsPerDay: 3,
+        toSlotsPerDay: 3,
+        prayerTypes: [pt("a")],
+      }),
+    ).toEqual([]);
+    expect(
+      buildAddedSlotData({
+        ...common,
+        fromSlotsPerDay: 3,
+        toSlotsPerDay: 5,
+        prayerTypes: [],
+      }),
+    ).toEqual([]);
+  });
+
+  it("keeps the rotation balanced across days", () => {
+    // 10 days, 3 → 5, five rotators: each prayer should land in the
+    // new cells an equal number of times (20 cells / 5 prayers).
+    const dayList = Array.from({ length: 10 }, (_, i) => utcDay(i + 1));
+    const ids = ["a", "b", "c", "d", "e"];
+    const added = buildAddedSlotData({
+      trainId: "t1",
+      days: dayList,
+      fromSlotsPerDay: 3,
+      toSlotsPerDay: 5,
+      prayerTypes: ids.map(pt),
+      anchorPrayerTypeIds: [],
+      existingSlots: existingFor(dayList, 3, ids),
+    });
+    const counts = new Map<string, number>();
+    for (const s of added) counts.set(s.prayerTypeId, (counts.get(s.prayerTypeId) ?? 0) + 1);
+    expect([...counts.values()]).toEqual([4, 4, 4, 4, 4]);
   });
 });

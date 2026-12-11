@@ -637,7 +637,7 @@
   },
   "manageSchedule": {
     "pageTitle": "Editar o calendário de oração",
-    "pageSubtitle": "Mude quais orações fazem parte deste train e qual (se houver) é rezada todos os dias. Os espaços já reservados são preservados.",
+    "pageSubtitle": "Adicione espaços por dia, ou mude quais orações fazem parte deste train e qual (se houver) é rezada todos os dias. Os espaços já reservados são preservados.",
     "bannerOnePerOne": "1 espaço aberto será substituído. 1 espaço já reservado será preservado.",
     "bannerOnePerMany": "1 espaço aberto será substituído. {claimed} espaços já reservados serão preservados.",
     "bannerManyPerOne": "{open} espaços abertos serão substituídos. 1 espaço já reservado será preservado.",
@@ -646,7 +646,13 @@
     "submitButton": "Reconstruir o calendário",
     "submitting": "Reconstruindo…",
     "backToManage": "Voltar para gerenciar",
-    "cancelLink": "Cancelar"
+    "cancelLink": "Cancelar",
+    "slotsPerDayHelp": "O calendário está enchendo? Adicione mais espaços a cada dia que falta. Espaços podem ser adicionados, mas não removidos, então nenhuma oração reservada se perde.",
+    "slotsPerDayCurrent": "{count} (atual)",
+    "bannerAddSlots": "Cada dia que falta passará de {from} para {to} espaços. Todos os espaços que já estão no calendário, reservados ou abertos, continuam exatamente como estão.",
+    "bannerAddSlotsWithRebuild": "Além disso, cada dia que falta passará de {from} para {to} espaços.",
+    "addSlotsButton": "Adicionar espaços",
+    "addingSlots": "Adicionando espaços…"
   },
   "carryForwardCta": {
     "trainHeading": "Leve isto adiante",

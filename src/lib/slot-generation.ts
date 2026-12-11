@@ -165,13 +165,17 @@ export function scheduleMixChanged({
  * `fromSlotsPerDay <= slotIndex < toSlotsPerDay` that aren't already
  * occupied; existing slots are never returned or modified.
  *
- * Prayer choice follows `buildSlotData`'s rules: a cell whose
- * slotIndex is below the anchor count gets that anchor, every other
- * cell takes the next rotator. The rotation cursor carries across
- * days, and a rotator already prayed that day (in an existing slot or
- * a cell filled earlier in this pass) is skipped when another rotator
- * is free. When every rotator is already on the day the repeat is
- * unavoidable and the cursor's pick is used.
+ * Prayer choice, per day:
+ *   1. Every daily anchor not already on the day gets one new cell:
+ *      its own slotIndex (anchors[i] → i) when that cell is new,
+ *      otherwise the earliest new cell left. An anchor already on the
+ *      day is never added again.
+ *   2. Every other new cell takes the next rotator. The rotation
+ *      cursor carries across days, and a rotator already prayed that
+ *      day (in an existing slot or a cell filled earlier in this pass)
+ *      is skipped when another rotator is free. When every rotator is
+ *      already on the day the repeat is unavoidable and the cursor's
+ *      pick is used.
  *
  * `days` must be the exact Date values already stored on the train's
  * slots (UTC midnight in production). Days are matched by timestamp,
@@ -231,12 +235,36 @@ export function buildAddedSlotData({
     const occupied = occupiedByDay.get(key) ?? new Set<number>();
     const used = usedByDay.get(key) ?? new Set<string>();
 
-    for (let slotIndex = fromSlotsPerDay; slotIndex < toSlotsPerDay; slotIndex++) {
-      if (occupied.has(slotIndex)) continue;
+    const newCells: number[] = [];
+    for (let i = fromSlotsPerDay; i < toSlotsPerDay; i++) {
+      if (!occupied.has(i)) newCells.push(i);
+    }
 
+    // Daily anchors missing from this day go first. An earlier rebuild
+    // can leave a day whose low cells are all claimed rotators, so the
+    // anchor's own slotIndex isn't always free. An anchor keeps its own
+    // slotIndex when that cell is new (novena runs follow
+    // (prayerTypeId, slotIndex)); otherwise it takes the earliest new
+    // cell left.
+    const anchorCells = new Map<number, SlotPrayerType>();
+    const displaced: SlotPrayerType[] = [];
+    anchors.forEach((anchor, home) => {
+      if (used.has(anchor.id)) return;
+      used.add(anchor.id);
+      if (newCells.includes(home)) anchorCells.set(home, anchor);
+      else displaced.push(anchor);
+    });
+    for (const anchor of displaced) {
+      const cell = newCells.find((i) => !anchorCells.has(i));
+      if (cell === undefined) break;
+      anchorCells.set(cell, anchor);
+    }
+
+    for (const slotIndex of newCells) {
       let prayer: SlotPrayerType;
-      if (slotIndex < anchors.length) {
-        prayer = anchors[slotIndex];
+      const anchor = anchorCells.get(slotIndex);
+      if (anchor) {
+        prayer = anchor;
       } else {
         let offset = 0;
         while (
